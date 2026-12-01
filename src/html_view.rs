@@ -710,7 +710,8 @@ fn resolve(doc: &mut HtmlDocument) {
     // A row turned into a block hides its cells' state until it is fixed:
     // a few rounds cover nested cases; real mail needs one.
     for _ in 0..4 {
-        let parts = detached_table_parts(doc);
+        let mut parts = detached_table_parts(doc);
+        parts.extend(fixed_height_cells(doc, &parts));
         if parts.is_empty() {
             return;
         }
@@ -773,6 +774,51 @@ fn detached_table_parts(doc: &HtmlDocument) -> Vec<(blitz_dom::NodeId, String)> 
             Some((id, format!("{old};display:{wanted} !important")))
         })
         .collect()
+}
+
+/// Table cells with a length `height`, with the style attribute that makes
+/// it a minimum (`skip` lists cells already getting a new style attribute,
+/// which is extended instead).
+///
+/// In a table a cell's height is a minimum: the row grows when the content
+/// needs more room. Blitz keeps the cell at that height and lets the rest
+/// spill over the next row, so a price line that wraps in a narrow pane
+/// (`<td height="26">`) was painted over the text below it.
+fn fixed_height_cells(
+    doc: &HtmlDocument,
+    skip: &[(blitz_dom::NodeId, String)],
+) -> Vec<(blitz_dom::NodeId, String)> {
+    use style::values::computed::Size;
+    let mut out = Vec::new();
+    for (id, node) in doc.tree().iter() {
+        let Some(el) = node.element_data() else { continue };
+        if !matches!(el.name.local.as_ref(), "td" | "th") {
+            continue;
+        }
+        let Some(styles) = node.primary_styles() else {
+            continue;
+        };
+        let Size::LengthPercentage(lp) = styles.clone_height() else {
+            continue;
+        };
+        let Some(px) = lp.0.to_length().map(|l| l.px()) else {
+            continue;
+        };
+        if px <= 0.0 {
+            continue;
+        }
+        let fix = format!("height:auto !important;min-height:{px}px !important");
+        match skip.iter().position(|(s, _)| *s == id) {
+            // Set after the detached part's style, so this one (which
+            // includes it) is the one kept.
+            Some(i) => out.push((id, format!("{};{fix}", skip[i].1))),
+            None => {
+                let old = el.attr(blitz_dom::local_name!("style")).unwrap_or_default();
+                out.push((id, format!("{old};{fix}")));
+            }
+        }
+    }
+    out
 }
 
 /// Lays the loaded message out at `width` and paints it into tiles.
@@ -1194,6 +1240,29 @@ mod tests {
         let r = render(job(400)).unwrap();
         assert_eq!(r.width, 400);
         assert!(total(r) > 2000.0);
+    }
+
+    #[test]
+    fn cell_height_is_a_minimum() {
+        let _turn = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        // A price cell of a listing newsletter: `height="26"` and a line
+        // that wraps in a narrow pane. The row grows; nothing spills over
+        // the next one.
+        let html = r#"<body style="margin:0"><table cellpadding="0" cellspacing="0">
+            <tr><td height="20" valign="bottom"><div style="height:300px">price</div></td></tr>
+            <tr><td style="height:10px"><div style="height:200px">details</div></td></tr>
+            </table></body>"#;
+        let r = render(Job {
+            uid: 14,
+            html: html.into(),
+            width: 600,
+            scale: 1.0,
+            allow_remote: false,
+            inline: HashMap::new(),
+        })
+        .unwrap();
+        let total: f32 = r.tiles.iter().map(|(_, h)| h).sum();
+        assert!(total >= 500.0, "rows kept at the cells' heights: {total}");
     }
 
     #[test]
