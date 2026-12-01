@@ -14,4 +14,9 @@ ignore = [
     # The fix is in 0.7, which pgp 0.21 does not use yet. Local operations only.
     # Remove when pgp moves to elliptic-curve 0.14 / crypto-bigint 0.7.
     { id = "RUSTSEC-2026-0387", reason = "fixed only in crypto-bigint 0.7, not yet used by pgp" },
+    # curve25519-dalek 4 (via pgp, ed25519-dalek): wrong results on the
+    # AVX-512 backend only, which 4.x selects on nightly builds alone. We build
+    # on stable with no backend cfg (serial/AVX2), so it never runs. pgp and
+    # ed25519-dalek require ^4; remove when they move to a fixed release.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; stable builds never use it" },
 ]
