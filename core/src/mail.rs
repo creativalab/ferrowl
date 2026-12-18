@@ -1233,10 +1233,17 @@ pub fn parse_recipients(field: &str) -> Vec<(String, String)> {
         .into_iter()
         .filter(|s| s.contains('@'))
         .map(|s| match (s.rfind('<'), s.rfind('>')) {
-            (Some(a), Some(b)) if a < b => (
-                s[..a].trim().trim_matches('"').replace("\\\"", "\""),
-                s[a + 1..b].trim().to_string(),
-            ),
+            (Some(a), Some(b)) if a < b => {
+                let name = s[..a].trim().trim_matches('"').replace("\\\"", "\"");
+                let addr = s[a + 1..b].trim().to_string();
+                // A name that only repeats the address is no name.
+                let name = if name.eq_ignore_ascii_case(&addr) {
+                    String::new()
+                } else {
+                    name
+                };
+                (name, addr)
+            }
             _ => (String::new(), s.to_string()),
         })
         .collect()
@@ -2138,6 +2145,10 @@ mod tests {
         let m = parse_mailbox("\"Rossi, Mario\" <m@x.it>").unwrap();
         assert_eq!(m.name.as_deref(), Some("Rossi, Mario"));
         assert!(parse_mailbox("Mario <not an address>").is_err());
+        assert_eq!(
+            parse_recipients("elena@studio.it <elena@studio.it>"),
+            [(String::new(), "elena@studio.it".to_string())]
+        );
     }
 
     #[test]
