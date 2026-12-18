@@ -194,7 +194,15 @@ class ComposeViewModel @Inject constructor(
 
     /** Replaces the word being typed with the chosen address. */
     fun pick(s: AddressSuggestion) = _state.update { st ->
-        val entry = if (s.name.isBlank()) s.address else "${s.name} <${s.address}>"
+        // A name that repeats the address adds nothing; one with characters
+        // RFC 5322 reserves (an "@", a comma) is quoted so the field still
+        // splits and parses.
+        val entry = when {
+            s.name.isBlank() || s.name.equals(s.address, ignoreCase = true) -> s.address
+            s.name.any { it in "()<>[]:;@\\,.\"" } ->
+                "\"${s.name.replace("\\", "\\\\").replace("\"", "\\\"")}\" <${s.address}>"
+            else -> "${s.name} <${s.address}>"
+        }
         fun replace(field: String): String {
             val cut = maxOf(field.lastIndexOf(','), field.lastIndexOf(';'))
             val keep = if (cut >= 0) field.substring(0, cut + 1) + " " else ""

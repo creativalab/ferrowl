@@ -638,6 +638,13 @@ impl Cache {
             }
         }
         out.truncate(limit as usize);
+        // A name that only repeats the address (a contact saved that way,
+        // "a@x.it <a@x.it>" in a header) would be inserted as both.
+        for (name, addr) in &mut out {
+            if name.trim().eq_ignore_ascii_case(addr) {
+                name.clear();
+            }
+        }
         Ok(out)
     }
 
