@@ -1779,6 +1779,28 @@ fn new_message_id(sender: &str) -> String {
     format!("<{id}.ferrowl@{domain}>")
 }
 
+/// One recipient as lettre wants it. A display name with characters that
+/// need quoting, such as `elena@x.it <elena@x.it>` from an address book
+/// that keeps the address as the name, makes lettre's strict parser fail:
+/// then the name and the address are taken apart and the name is quoted on
+/// output. A name that only repeats the address is dropped.
+fn parse_mailbox(s: &str) -> Result<lettre::message::Mailbox> {
+    use lettre::message::Mailbox;
+    if let Ok(m) = s.parse::<Mailbox>() {
+        return Ok(m);
+    }
+    let (name, addr) = match (s.rfind('<'), s.rfind('>')) {
+        (Some(a), Some(b)) if a < b => (
+            s[..a].trim().trim_matches('"').replace("\\\"", "\""),
+            s[a + 1..b].trim(),
+        ),
+        _ => (String::new(), s.trim()),
+    };
+    let email = addr.parse().map_err(|e| anyhow!("{e}"))?;
+    let name = Some(name).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(addr));
+    Ok(Mailbox::new(name, email))
+}
+
 /// Sends via SMTP and returns the formatted message (to save it in Sent).
 pub fn send(account: &Account, mail: &Outgoing) -> Result<Vec<u8>> {
     use lettre::message::Mailbox;
@@ -1806,21 +1828,15 @@ pub fn send(account: &Account, mail: &Outgoing) -> Result<Vec<u8>> {
     if to.is_empty() {
         return Err(anyhow!(t("err_no_recipient")));
     }
+    let mailbox = |a: &str| parse_mailbox(a).with_context(|| tf("err_bad_address", &[("addr", a)]));
     for a in to {
-        builder = builder.to(a
-            .parse()
-            .with_context(|| tf("err_bad_address", &[("addr", &a)]))?);
+        builder = builder.to(mailbox(&a)?);
     }
     for a in split(&mail.cc) {
-        builder = builder.cc(a
-            .parse()
-            .with_context(|| tf("err_bad_address", &[("addr", &a)]))?);
+        builder = builder.cc(mailbox(&a)?);
     }
     for a in split(&mail.bcc) {
-        builder = builder.bcc(
-            a.parse()
-                .with_context(|| tf("err_bad_address", &[("addr", &a)]))?,
-        );
+        builder = builder.bcc(mailbox(&a)?);
     }
     if let Some(id) = &mail.in_reply_to {
         let id = format!("<{}>", id.trim_matches(['<', '>']));
@@ -2111,6 +2127,18 @@ mod status_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mailbox_with_address_as_name_is_accepted() {
+        let m = parse_mailbox("elena@studio.it <elena@studio.it>").unwrap();
+        assert_eq!(m.name, None);
+        assert_eq!(m.email.to_string(), "elena@studio.it");
+        let m = parse_mailbox("Studio: Rossi <info@rossi.it>").unwrap();
+        assert_eq!(m.name.as_deref(), Some("Studio: Rossi"));
+        let m = parse_mailbox("\"Rossi, Mario\" <m@x.it>").unwrap();
+        assert_eq!(m.name.as_deref(), Some("Rossi, Mario"));
+        assert!(parse_mailbox("Mario <not an address>").is_err());
+    }
 
     #[test]
     fn index_text_reads_html_only_mail() {

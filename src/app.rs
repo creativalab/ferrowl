@@ -5275,8 +5275,16 @@ impl App {
                         .rfind([',', ';'])
                         .map(|i| target[..=i].to_string() + " ")
                         .unwrap_or_default();
-                    let entry = if name.is_empty() {
+                    // A name that repeats the address adds nothing; one with
+                    // characters RFC 5322 reserves (an "@", a comma) is quoted
+                    // so the field still splits and parses.
+                    let entry = if name.is_empty() || name.eq_ignore_ascii_case(&address) {
                         address
+                    } else if name
+                        .contains(['(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"'])
+                    {
+                        let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
+                        format!("\"{quoted}\" <{address}>")
                     } else {
                         format!("{name} <{address}>")
                     };
